@@ -26,3 +26,19 @@ pub fn init_logging(log_debug: bool) -> Result<()> {
         ),
     ])?)
 }
+
+/// Logging for one-shot commands: stderr only, so stdout stays machine-readable and the daemon's
+/// log file is left untouched.
+pub fn init_stderr_logging(log_debug: bool) -> Result<()> {
+    let log_level = if log_debug {
+        LevelFilter::Debug
+    } else {
+        LevelFilter::Info
+    };
+    Ok(TermLogger::init(
+        log_level,
+        Config::default(),
+        TerminalMode::Stderr,
+        ColorChoice::Auto,
+    )?)
+}
