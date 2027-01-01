@@ -73,6 +73,46 @@ jobs:
       - name: Run executable
         run: ./target/release/display_switch --version
 
+      - name: Install Linux packagers
+        if: matrix.job.os == 'ubuntu-latest'
+        uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 #v2.91.16
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Build Linux packages
+        id: linux_packages
+        if: matrix.job.os == 'ubuntu-latest'
+        run: |
+          cargo deb --no-build --output target/package/
+          cargo generate-rpm --output target/package/
+          {
+            echo "### Linux packages"
+            echo "| Package | Size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            for f in target/package/*.deb target/package/*.rpm; do
+              echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Linux packages::Built $(ls target/package/*.deb target/package/*.rpm | xargs -n1 basename | tr '\n' ' ')"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+        if: matrix.job.os == 'ubuntu-latest'
+        with:
+          if-no-files-found: error
+          name: linux-packages
+          path: |
+            target/package/*.deb
+            target/package/*.rpm
+
+      - name: Release Linux packages
+        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b #v3.0.1
+        if: matrix.job.os == 'ubuntu-latest' && startsWith(github.ref, 'refs/tags/')
+        with:
+          prerelease: ${{ contains(github.ref, 'prerelease') }}
+          files: |
+            target/package/*.deb
+            target/package/*.rpm
+
       - name: Package
         id: package
         shell: bash
