@@ -100,6 +100,10 @@ Channels:
   `TAP_DEPLOY_KEY`.
 - [Scoop bucket](https://github.com/Locoxella/display-switch-scoop):
   `scoop install display-switch/display-switch`. Needs `SCOOP_DEPLOY_KEY`.
+- winget: `winget install Locoxella.DisplaySwitch`, once Microsoft merges the
+  manifest pull request. New versions are submitted by hand with
+  `komac update Locoxella.DisplaySwitch --version <version> --urls <zip URL>
+  --submit`, because Komac needs a personal access token.
 
 The secrets are private keys of write-enabled deploy keys on the tap and bucket
 repositories. A channel whose secret is missing is skipped. Rotate them like the
