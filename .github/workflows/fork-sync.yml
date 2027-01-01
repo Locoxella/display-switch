@@ -1,0 +1,129 @@
+# Fork-only workflow: keeps `main` mirroring upstream and rebases the `integration` branch on top of it.
+# Requires the FORK_SYNC_SSH_KEY secret: the private half of a read/write deploy key of this fork.
+# GITHUB_TOKEN cannot push commits that touch workflow files and its pushes do not trigger CI; deploy keys can.
+name: fork-sync
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/haimgel/display-switch.git
+  INTEGRATION_BRANCH: integration
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sync:
+    name: Sync main and rebase integration
+    if: github.repository != 'haimgel/display-switch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy key
+        env:
+          FORK_SYNC_SSH_KEY: ${{ secrets.FORK_SYNC_SSH_KEY }}
+        run: |
+          if [ -z "$FORK_SYNC_SSH_KEY" ]; then
+            MSG="FORK_SYNC_SSH_KEY secret is missing (private key of a read/write deploy key)."
+            echo "### Fork sync: not configured" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$MSG" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Fork sync::$MSG"
+            exit 1
+          fi
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+        with:
+          ref: ${{ env.INTEGRATION_BRANCH }}
+          fetch-depth: 0
+          ssh-key: ${{ secrets.FORK_SYNC_SSH_KEY }}
+
+      - name: Fetch upstream
+        id: fetch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch --no-tags upstream main
+          echo "old_head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "upstream=$(git rev-parse --short upstream/main)" >> "$GITHUB_OUTPUT"
+
+      - name: Mirror upstream main into the fork's main
+        id: main
+        run: |
+          # Fast-forward only: fails loudly if the fork's main ever diverges from upstream.
+          if git push origin upstream/main:refs/heads/main 2>&1 | tee push.log; then
+            echo "result=up to date with upstream ${{ steps.fetch.outputs.upstream }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=FAILED (fork main diverged from upstream)" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+      - name: Rebase integration onto upstream main
+        id: rebase
+        run: |
+          BEFORE=$(git rev-list --count upstream/main..HEAD)
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "result=already based on upstream/main" >> "$GITHUB_OUTPUT"
+          elif git rebase upstream/main; then
+            AFTER=$(git rev-list --count upstream/main..HEAD)
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            # Commits that landed upstream with identical patches are dropped by the rebase.
+            echo "result=rebased; $((BEFORE - AFTER)) commit(s) dropped as already upstream" >> "$GITHUB_OUTPUT"
+          else
+            FILES=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+            git rebase --abort
+            echo "result=CONFLICT in: $FILES— rebase manually" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        if: steps.rebase.outputs.changed == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install libudev-dev
+
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 #v2.9.1
+        if: steps.rebase.outputs.changed == 'true'
+
+      - name: Verify rebased branch
+        id: verify
+        if: steps.rebase.outputs.changed == 'true'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Push integration
+        id: push
+        if: steps.rebase.outputs.changed == 'true'
+        run: |
+          git push --force-with-lease="$INTEGRATION_BRANCH:${{ steps.fetch.outputs.old_head }}" origin "HEAD:$INTEGRATION_BRANCH"
+          echo "result=pushed $(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Fork sync"
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| Upstream main | ${{ steps.fetch.outputs.upstream || 'not fetched' }} |"
+            echo "| Fork main | ${{ steps.main.outputs.result || 'skipped' }} |"
+            echo "| Rebase \`${{ env.INTEGRATION_BRANCH }}\` | ${{ steps.rebase.outputs.result || 'skipped' }} |"
+            echo "| Verify (fmt, clippy, test) | ${{ steps.verify.outcome }} |"
+            echo "| Push | ${{ steps.push.outputs.result || steps.push.outcome }} |"
+            echo
+            echo "Fork-only commits on top of upstream:"
+            echo '```'
+            git log --format='%h %s' upstream/main..HEAD 2>/dev/null || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Fork sync::main: ${{ steps.main.outputs.result || 'skipped' }}; integration: ${{ steps.rebase.outputs.result || 'skipped' }}"
