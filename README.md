@@ -17,6 +17,10 @@ The app should function on MacOS, Windows, and Linux.
 ## Installation
  * Linux and Windows: download and extract the files from the releases page and place them where
    you see fit.
+ * Linux (Debian/Ubuntu and Fedora/openSUSE): the releases page also has `.deb` and `.rpm` packages. They install
+   `/usr/bin/display_switch` and a systemd user unit, so after creating the configuration file (see below) run
+   `systemctl --user enable --now display-switch.service`. Access to the i2c devices is still required, see
+   [Running on startup](#linux-2).
  * MacOS: `display_switch` can be installed with Homebrew:
    ```bash
    brew install haimgel/tools/display_switch

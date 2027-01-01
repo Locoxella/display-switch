@@ -1,0 +1,12 @@
+[Unit]
+Description=Display switch via USB switch
+Documentation=https://github.com/haimgel/display-switch
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/display_switch
+StandardOutput=journal
+Restart=always
+
+[Install]
+WantedBy=default.target
