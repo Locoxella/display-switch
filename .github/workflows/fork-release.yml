@@ -69,7 +69,7 @@ jobs:
       matrix:
         job:
           - { os: ubuntu-24.04, short_target: linux-amd64 }
-          - { os: macos-15, short_target: macos-universal }
+          - { os: macos-15-intel, short_target: macos-universal }
           - { os: windows-2025, short_target: windows-amd64 }
     runs-on: ${{ matrix.job.os }}
     env:
