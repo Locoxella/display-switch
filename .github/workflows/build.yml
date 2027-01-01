@@ -34,6 +34,38 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
 
+  lint:
+    name: Lint (fmt + clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install libudev-dev
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 #v2.9.1
+
+      - name: Check formatting
+        id: fmt
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        id: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Lint"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| \`cargo fmt --check\` | ${{ steps.fmt.outcome }} |"
+            echo "| \`cargo clippy -D warnings\` | ${{ steps.clippy.outcome }} |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Lint::fmt=${{ steps.fmt.outcome }}, clippy=${{ steps.clippy.outcome }}"
   build:
     name: Build (${{ matrix.job.short_target }})
     needs: [meta]
@@ -68,7 +100,16 @@ jobs:
         run: make build-release
 
       - name: Run tests
-        run: make test
+        shell: bash
+        run: |
+          set -o pipefail
+          make test 2>&1 | tee test-output.txt
+          RESULTS=$(grep -E '^test result:' test-output.txt | sed 's/^/- /')
+          {
+            echo "### Tests (${{ matrix.job.short_target }})"
+            echo "$RESULTS"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Tests (${{ matrix.job.short_target }})::$(grep -E '^test result:' test-output.txt | head -1)"
 
       - name: Run executable
         run: ./target/release/display_switch --version
