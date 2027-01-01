@@ -75,7 +75,7 @@ jobs:
       matrix:
         job:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, short_target: linux-amd64 }
-          - { os: macos-latest, target: universal2-apple-darwin, short_target: macos-universal }
+          - { os: "${{ vars.MACOS_RUNNER || 'macos-latest' }}", target: universal2-apple-darwin, short_target: macos-universal }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, short_target: windows-amd64 }
 
     runs-on: ${{ matrix.job.os }}
@@ -166,7 +166,7 @@ jobs:
           zip -j $PACKAGE_FILE target/release/display_switch?(.exe) README.md LICENSE
           echo "PACKAGE_NAME=$PACKAGE_NAME" >> $GITHUB_OUTPUT
           echo "PACKAGE_FILE=$PACKAGE_FILE" >> $GITHUB_OUTPUT
-          if [[ ${{ matrix.job.os }} == 'macos-latest' ]]; then
+          if [[ "$RUNNER_OS" == 'macOS' ]]; then
             echo "HOMEBREW_PACKAGE_NAME=$PACKAGE_NAME" >> $GITHUB_OUTPUT
             echo "HOMEBREW_PACKAGE_HASH=$(sha256 -q $PACKAGE_FILE)" >> $GITHUB_OUTPUT
           fi
