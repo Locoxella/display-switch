@@ -79,7 +79,7 @@ mod tests {
             // Without access to /dev/uinput (or when the uinput module is not loaded) the
             // device cannot be created; that's an environment limitation, not a failure.
             assert!(
-                ["Permission denied", "Device not found."].contains(&err.to_string().as_str()),
+                ["Permission denied", "Device not found."].contains(&err.root_cause().to_string().as_str()),
                 "Couldn't wake displays: {:?}",
                 err
             );
