@@ -74,8 +74,10 @@ mod tests {
     fn test_wake_displays() {
         let waked = wake_displays();
         if let Err(err) = &waked {
+            // Without access to /dev/uinput (or when the uinput module is not loaded) the
+            // device cannot be created; that's an environment limitation, not a failure.
             assert!(
-                err.to_string() == "Permission denied",
+                ["Permission denied", "Device not found."].contains(&err.to_string().as_str()),
                 "Couldn't wake displays: {:?}",
                 err
             );
