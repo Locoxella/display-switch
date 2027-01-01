@@ -79,9 +79,8 @@ impl InputSource {
 }
 
 fn parse_int(s: &str) -> Result<u16, std::num::ParseIntError> {
-    if s.starts_with("0x") {
-        // Parse as hexadecimal
-        u16::from_str_radix(&s[2..], 16)
+    if let Some(hex) = s.strip_prefix("0x") {
+        u16::from_str_radix(hex, 16)
     } else {
         // Parse as decimal
         s.parse::<u16>()
