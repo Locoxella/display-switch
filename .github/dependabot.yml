@@ -32,3 +32,16 @@ updates:
       prefix: "ci"
     labels:
       - "dependencies"
+
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
+    assignees:
+      - "haimgel"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci"
+    labels:
+      - "dependencies"
