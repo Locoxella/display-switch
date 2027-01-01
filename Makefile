@@ -5,7 +5,7 @@ UNAME_S := $(shell uname -s)
 VERSION := $(shell cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
 
 # Targets for different build modes
-.PHONY: build-debug build-release all test clean setup-$(INTEL_ARCH) setup-$(ARM_ARCH)
+.PHONY: build-debug build-release all test fmt lint check clean setup-$(INTEL_ARCH) setup-$(ARM_ARCH)
 
 # macOS specific debug build: creates a universal debug binary
 ifeq ($(UNAME_S), Darwin)
@@ -56,6 +56,16 @@ all: build-debug
 
 test:
 	cargo test
+
+fmt:
+	cargo fmt --all
+
+# Same checks as CI, without modifying files
+lint:
+	cargo fmt --all -- --check
+	cargo clippy --all-targets --locked -- -D warnings
+
+check: lint test
 
 clean:
 	cargo clean
