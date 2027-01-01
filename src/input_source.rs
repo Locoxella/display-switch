@@ -8,6 +8,7 @@ use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use std::convert::TryFrom;
 use std::fmt;
+use std::str::FromStr;
 
 macro_rules! symbolic_input_source {
     (
@@ -87,19 +88,28 @@ fn parse_int(s: &str) -> Result<u16, std::num::ParseIntError> {
     }
 }
 
-impl<'de> Deserialize<'de> for InputSource {
-    fn deserialize<D>(deserializer: D) -> Result<InputSource, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let str = String::deserialize(deserializer)?.trim().to_lowercase();
+impl FromStr for InputSource {
+    type Err = String;
+
+    /// Parses a symbolic name (e.g. `Hdmi1`), a decimal value or a `0x`-prefixed hexadecimal value.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let str = s.trim().to_lowercase();
         if let Ok(val) = parse_int(&str) {
             Ok(Self::Raw(val).normalize())
         } else {
             SymbolicInputSource::try_from(str.as_str())
                 .map(Self::Symbolic)
-                .map_err(|_| D::Error::custom(format!("Invalid input source: {}", str)))
+                .map_err(|_| format!("Invalid input source: {}", str))
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for InputSource {
+    fn deserialize<D>(deserializer: D) -> Result<InputSource, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        String::deserialize(deserializer)?.parse().map_err(D::Error::custom)
     }
 }
 
@@ -133,5 +143,19 @@ impl fmt::Display for InputSource {
 impl fmt::Debug for InputSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         <Self as fmt::Display>::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_from_str() {
+        assert_eq!("Hdmi2".parse::<InputSource>().unwrap().value(), 0x12);
+        assert_eq!(" displayport1 ".parse::<InputSource>().unwrap().value(), 0x0f);
+        assert_eq!("0x1a".parse::<InputSource>().unwrap().value(), 0x1a);
+        assert_eq!("17".parse::<InputSource>().unwrap().to_string(), "Hdmi1(0x11)");
+        assert!("Hdmi9".parse::<InputSource>().is_err());
     }
 }
