@@ -6,6 +6,8 @@ use crate::configuration::{Configuration, SwitchDirection};
 use crate::input_source::InputSource;
 
 use anyhow::{anyhow, Error, Result};
+#[cfg(target_os = "linux")]
+use ddc_hi::Handle;
 use ddc_hi::{Ddc, Display};
 
 #[cfg(target_os = "linux")]
@@ -26,6 +28,8 @@ use udev::DeviceType::CharacterDevice;
 /// VCP feature code for input select
 const INPUT_SELECT: u8 = 0x60;
 const RETRY_DELAY_MS: u64 = 3000;
+const GET_CURRENT_INPUT_RETRY_ATTEMPTS: usize = 5;
+const GET_CURRENT_INPUT_RETRY_DELAY_MS: u64 = 100;
 
 /// Minimal DDC/CI operations needed by display-switch. Abstracted so that the switching logic
 /// can be unit-tested without hardware.
@@ -67,10 +71,26 @@ impl DdcDisplay for Display {
     }
 
     fn get_input(&mut self) -> Result<u16> {
-        self.handle
-            .get_vcp_feature(INPUT_SELECT)
-            .map(|value| value.value())
-            .map_err(|err| anyhow!("{:?}", err))
+        let retry_delay = time::Duration::from_millis(GET_CURRENT_INPUT_RETRY_DELAY_MS);
+        let mut attempt = 1;
+        loop {
+            match self.handle.get_vcp_feature(INPUT_SELECT) {
+                // Some VDUs don't zero the SNC high-byte like input source (0x60).
+                Ok(value) => return Ok(value.sl as u16),
+                Err(err) if attempt >= GET_CURRENT_INPUT_RETRY_ATTEMPTS => return Err(anyhow!("{:?}", err)),
+                Err(err) => {
+                    debug!(
+                        "Failed to get current input for display '{}' on attempt {}/{}: {:?}",
+                        self.id(),
+                        attempt,
+                        GET_CURRENT_INPUT_RETRY_ATTEMPTS,
+                        err
+                    );
+                    thread::sleep(retry_delay);
+                    attempt += 1;
+                }
+            }
+        }
     }
 
     fn set_input(&mut self, value: u16) -> Result<()> {
@@ -111,16 +131,26 @@ enum SwitchOutcome {
     Switched,
 }
 
-fn try_switch_display<D: DdcDisplay>(display: &mut D, display_name: &str, input: InputSource) -> Result<SwitchOutcome> {
-    match display.get_input() {
-        Ok(raw_source) => {
-            if raw_source & 0xff == input.value() {
-                info!("Display {} is already set to {}", display_name, input);
-                return Ok(SwitchOutcome::AlreadySet);
+fn try_switch_display<D: DdcDisplay>(
+    display: &mut D,
+    display_name: &str,
+    input: InputSource,
+    force_switch: bool,
+) -> Result<SwitchOutcome> {
+    // Some monitors report a stale input source when queried over a connection that is not
+    // currently being displayed, which makes this check skip switches that are in fact needed.
+    // "force_switch" writes unconditionally instead.
+    if !force_switch {
+        match display.get_input() {
+            Ok(raw_source) => {
+                if raw_source & 0xff == input.value() {
+                    info!("Display {} is already set to {}", display_name, input);
+                    return Ok(SwitchOutcome::AlreadySet);
+                }
             }
-        }
-        Err(err) => {
-            warn!("Failed to get current input for display {}: {:?}", display_name, err);
+            Err(err) => {
+                warn!("Failed to get current input for display {}: {:?}", display_name, err);
+            }
         }
     }
     debug!("Setting display {} to {}", display_name, input);
@@ -195,7 +225,7 @@ fn filtered_displays() -> Vec<Display> {
 
         info!(
             "Skipping built-in laptop display {} on connector '{}'",
-            display_name(&display, None),
+            display_name(&display.id(), None),
             connector.unwrap(),
         );
     }
@@ -247,6 +277,14 @@ pub fn log_current_source() {
 }
 
 pub fn switch(config: &Configuration, switch_direction: SwitchDirection) {
+    // Sleeping before enumerating (rather than just before writing) is deliberate: it also gives
+    // the OS a chance to finish re-enumerating displays after the topology change.
+    let switch_delay = config.switch_delay();
+    if !switch_delay.is_zero() {
+        debug!("Waiting {:?} before switching displays", switch_delay);
+        thread::sleep(switch_delay);
+    }
+
     let mut displays = displays();
     if displays.is_empty() {
         error!("Did not detect any DDC-compatible displays!");
@@ -267,7 +305,7 @@ fn switch_displays<D: DdcDisplay>(
         debug!("Input sources found for display {}: {:?}", display_name, input_sources);
         if let Some(input) = input_sources.source(switch_direction) {
             // Errors are already logged; the daemon keeps going with the remaining displays.
-            let _ = try_switch_display(display, &display_name, input);
+            let _ = try_switch_display(display, &display_name, input, config.force_switch());
         } else {
             info!(
                 "Display {} is not configured to switch on USB {}",
@@ -338,7 +376,7 @@ fn set_input_on<D: DdcDisplay>(displays: &mut [D], selector: Option<&str>, input
             }
         }
         matched += 1;
-        if let Err(err) = try_switch_display(display, &display_name, input) {
+        if let Err(err) = try_switch_display(display, &display_name, input, false) {
             failures.push(err.to_string());
         }
     }
@@ -467,10 +505,20 @@ mod tests {
         // Some monitors set the high byte; only the low byte is compared.
         display.input = Some(0x0111);
         assert_eq!(
-            try_switch_display(&mut display, "A", HDMI1).unwrap(),
+            try_switch_display(&mut display, "A", HDMI1, false).unwrap(),
             SwitchOutcome::AlreadySet
         );
         assert!(display.writes.is_empty());
+    }
+
+    #[test]
+    fn test_force_switch_writes_even_when_already_set() {
+        let mut display = MockDisplay::new("A", None, 0x11);
+        assert_eq!(
+            try_switch_display(&mut display, "A", HDMI1, true).unwrap(),
+            SwitchOutcome::Switched
+        );
+        assert_eq!(display.writes, [0x11]);
     }
 
     #[test]
@@ -478,7 +526,7 @@ mod tests {
         let mut display = MockDisplay::new("A", None, 0);
         display.input = None;
         assert_eq!(
-            try_switch_display(&mut display, "A", HDMI1).unwrap(),
+            try_switch_display(&mut display, "A", HDMI1, false).unwrap(),
             SwitchOutcome::Switched
         );
         assert_eq!(display.writes, [0x11]);
