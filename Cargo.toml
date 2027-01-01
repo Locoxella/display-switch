@@ -43,3 +43,21 @@ uinput = "0.1"
 winapi = { version = "0.3", features = ["winuser", "libloaderapi", "wincon"] }
 ddc-winapi = "0.2"
 nvapi = "0.1"
+[package.metadata.deb]
+name = "display-switch"
+section = "utils"
+extended-description = "Watches for USB device connect/disconnect events and switches monitor inputs via DDC/CI."
+assets = [
+    ["target/release/display_switch", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/display-switch/", "644"],
+    ["packaging/linux/display-switch.service", "usr/lib/systemd/user/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "display-switch"
+assets = [
+    { source = "target/release/display_switch", dest = "/usr/bin/display_switch", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/display-switch/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/display-switch/LICENSE", mode = "644", doc = true },
+    { source = "packaging/linux/display-switch.service", dest = "/usr/lib/systemd/user/display-switch.service", mode = "644" },
+]
