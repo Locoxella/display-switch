@@ -137,6 +137,29 @@ $ diff -u a b
 ```
 The diff output will show which USB IDs are most relevant.
 
+## One-shot commands
+
+Besides running as a daemon, `display_switch` can perform a single action and exit. This is useful for scripts,
+hotkeys and home automation tools.
+
+List detected displays with their bus and current input (tab-separated, on stdout). The names shown are the ones
+`monitor_id` is matched against:
+
+```bash
+$ display_switch list
+DEL U2719D 361PY13	i2c-5	DisplayPort1(0xf)
+```
+
+Switch displays to an input, using the same values as the configuration file (symbolic name, decimal or `0x` hex):
+
+```bash
+display_switch set Hdmi1                      # all displays
+display_switch set 0x1a --monitor U2719D      # displays whose name contains "U2719D"
+display_switch set DisplayPort1 --monitor i2c-5  # a specific bus (Linux)
+```
+
+One-shot commands log to stderr only and exit with a non-zero status if no display matched or switching failed.
+
 ## Logging
 
 * On MacOS: the log file is written to `/Users/USERNAME/Library/Logs/display-switch/display-switch.log`
