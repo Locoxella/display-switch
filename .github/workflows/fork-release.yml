@@ -1,0 +1,410 @@
+# Fork-only release pipeline for Locoxella/display-switch.
+#
+# Publishes an unofficial build of the `integration` branch as
+# `<cargo version>-fork.<N>`, a SemVer pre-release of the upstream version
+# being developed. Fork builds therefore sort after the last upstream release
+# and before the next one (deb/rpm use `~fork.N`).
+#
+# Channels:
+#   - GitHub Release: zips for Linux/macOS/Windows, .deb, .rpm, SHA256SUMS
+#   - Homebrew tap <owner>/homebrew-display-switch (secret TAP_DEPLOY_KEY)
+#   - Scoop bucket <owner>/display-switch-scoop (secret SCOOP_DEPLOY_KEY)
+#
+# The deploy keys are write-enabled SSH deploy keys on the tap and bucket
+# repositories; see FORK.md for rotation. Channels without a key are skipped.
+name: fork release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Compute version
+    if: github.repository == 'Locoxella/display-switch' && github.ref == 'refs/heads/integration'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      rpm_version: ${{ steps.version.outputs.rpm_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute next fork version
+        id: version
+        run: |
+          base=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version' | sed 's/-.*//')
+          last=$(git tag -l "${base}-fork.*" | sed "s/^${base}-fork\.//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
+          version="${base}-fork.$(( ${last:-0} + 1 ))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "rpm_version=${version/-/\~}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Fork release version"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Cargo base version | \`$base\` |"
+            echo "| Previous fork build | \`${last:+$base-fork.$last}\` |"
+            echo "| New version | \`$version\` |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Fork release version::$version from $GITHUB_SHA"
+
+  build:
+    name: Build (${{ matrix.job.short_target }})
+    needs: [version]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        job:
+          - { os: ubuntu-24.04, short_target: linux-amd64 }
+          - { os: "${{ vars.MACOS_RUNNER || 'macos-15-intel' }}", short_target: macos-universal }
+          - { os: windows-2025, short_target: windows-amd64 }
+    runs-on: ${{ matrix.job.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install libudev-dev
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 #v2.9.3
+
+      - name: Stamp version
+        shell: bash
+        run: |
+          perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' Cargo.toml
+          cargo update --workspace
+
+      - name: Build
+        shell: bash
+        run: make build-release
+
+      - name: Test
+        if: runner.os == 'Linux'
+        run: cargo test --locked
+
+      - name: Check version
+        shell: bash
+        run: |
+          out=$(./target/release/display_switch --version)
+          echo "$out"
+          [[ "$out" == *"$VERSION" ]]
+
+      - name: Install Linux packagers
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 #v2.91.16
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Build Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          cargo deb --no-build --output dist/
+          cargo generate-rpm --output dist/ -s 'version = "${{ needs.version.outputs.rpm_version }}"'
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist stage
+          name="display_switch-v${VERSION}-${{ matrix.job.short_target }}.zip"
+          shopt -s extglob
+          cp target/release/display_switch?(.exe) README.md LICENSE stage/
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            (cd stage && 7z a -tzip "../dist/$name" ./* > /dev/null)
+          else
+            (cd stage && zip -q "../dist/$name" ./*)
+          fi
+          {
+            echo "### Artifacts (${{ matrix.job.short_target }})"
+            echo "| File | Size |"
+            echo "| --- | --- |"
+            for f in dist/*; do echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) |"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Build ${{ matrix.job.short_target }}::$(ls dist | tr '\n' ' ')"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
+        with:
+          if-no-files-found: error
+          name: dist-${{ matrix.job.short_target }}
+          path: dist/*
+
+  release:
+    name: Publish GitHub Release
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    outputs:
+      sha_linux: ${{ steps.sums.outputs.sha_linux }}
+      sha_macos: ${{ steps.sums.outputs.sha_macos }}
+      sha_windows: ${{ steps.sums.outputs.sha_windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 #v8.0.2
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Checksums
+        id: sums
+        working-directory: dist
+        run: |
+          # GitHub replaces "~" in asset names with "."; rename first so SHA256SUMS matches the downloads.
+          shopt -s nullglob
+          for f in *~*; do mv -v "$f" "${f//\~/.}"; done
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          for t in linux:linux-amd64 macos:macos-universal windows:windows-amd64; do
+            echo "sha_${t%%:*}=$(grep -- "-${t#*:}.zip\$" SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Release notes
+        run: |
+          git fetch --quiet https://github.com/haimgel/display-switch.git main
+          {
+            echo "**Unofficial build** of the [Locoxella/display-switch](https://github.com/Locoxella/display-switch) fork."
+            echo "It is not endorsed by the upstream maintainer. For official releases, see"
+            echo "[haimgel/display-switch](https://github.com/haimgel/display-switch/releases)."
+            echo
+            echo "## Changes on top of upstream \`main\` ($(git rev-parse --short FETCH_HEAD))"
+            echo
+            git log --no-merges --reverse --format='- %s' FETCH_HEAD..HEAD
+            echo
+            echo "## Install"
+            echo
+            echo "- Fedora/RHEL: \`sudo dnf install <display-switch-*.rpm URL>\`"
+            echo "- Debian/Ubuntu: download the \`.deb\` and \`sudo apt install ./display-switch_*.deb\`"
+            echo "- Homebrew: \`brew install ${GITHUB_REPOSITORY_OWNER}/display-switch/display-switch\`"
+            echo "- Scoop: \`scoop bucket add display-switch https://github.com/${GITHUB_REPOSITORY_OWNER}/display-switch-scoop\`, then \`scoop install display-switch/display-switch\`"
+          } > notes.md
+          cat notes.md
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "display-switch $VERSION (unofficial fork build)" \
+            --notes-file notes.md \
+            --latest
+          url=$(gh release view "$VERSION" --json url -q .url)
+          {
+            echo "### GitHub Release"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Tag | \`$VERSION\` |"
+            echo "| Assets | $(ls dist | wc -l) |"
+            echo "| URL | $url |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=GitHub Release::$VERSION published at $url"
+
+  homebrew:
+    name: Update Homebrew tap
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAP: ${{ github.repository_owner }}/homebrew-display-switch
+    steps:
+      - name: Check deploy key
+        id: key
+        env:
+          KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "### Homebrew tap: skipped (no \`TAP_DEPLOY_KEY\`)" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Homebrew tap::Skipped, TAP_DEPLOY_KEY is not set"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        if: steps.key.outputs.present == 'true'
+        with:
+          repository: ${{ env.TAP }}
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+
+      - name: Write formula
+        if: steps.key.outputs.present == 'true'
+        env:
+          BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.version }}
+          SHA_MACOS: ${{ needs.release.outputs.sha_macos }}
+          SHA_LINUX: ${{ needs.release.outputs.sha_linux }}
+        run: |
+          mkdir -p Formula
+          cat > Formula/display-switch.rb <<EOF
+          # typed: false
+          # frozen_string_literal: true
+
+          # Generated by the fork release workflow of ${GITHUB_REPOSITORY}. Do not edit.
+          class DisplaySwitch < Formula
+            desc "Switch monitor inputs via DDC/CI on USB events (unofficial fork build)"
+            homepage "https://github.com/${GITHUB_REPOSITORY}"
+            version "${VERSION}"
+            license "MIT"
+
+            depends_on "libusb"
+
+            on_macos do
+              on_arm do
+                url "${BASE_URL}/display_switch-v${VERSION}-macos-universal.zip"
+                sha256 "${SHA_MACOS}"
+              end
+              on_intel do
+                url "${BASE_URL}/display_switch-v${VERSION}-macos-universal.zip"
+                sha256 "${SHA_MACOS}"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "${BASE_URL}/display_switch-v${VERSION}-linux-amd64.zip"
+                sha256 "${SHA_LINUX}"
+              end
+            end
+
+            conflicts_with "haimgel/tools/display_switch", because: "both install the \`display_switch\` binary"
+
+            def install
+              bin.install "display_switch"
+            end
+
+            service do
+              run [opt_bin/"display_switch"]
+              keep_alive true
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/display_switch --version")
+            end
+          end
+          EOF
+          ruby -c Formula/display-switch.rb
+          cat Formula/display-switch.rb
+
+      - name: Push formula
+        if: steps.key.outputs.present == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/display-switch.rb
+          git rm -q --cached --ignore-unmatch Formula/.gitkeep
+          git commit -m "feat: display-switch ${VERSION}"
+          git push
+          {
+            echo "### Homebrew tap"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Tap | \`${TAP}\` |"
+            echo "| Formula | \`display-switch ${VERSION}\` |"
+            echo "| Commit | \`$(git rev-parse --short HEAD)\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Homebrew tap::display-switch ${VERSION} pushed to ${TAP}"
+
+  scoop:
+    name: Update Scoop bucket
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUCKET: ${{ github.repository_owner }}/display-switch-scoop
+    steps:
+      - name: Check deploy key
+        id: key
+        env:
+          KEY: ${{ secrets.SCOOP_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "### Scoop bucket: skipped (no \`SCOOP_DEPLOY_KEY\`)" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Scoop bucket::Skipped, SCOOP_DEPLOY_KEY is not set"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        if: steps.key.outputs.present == 'true'
+        with:
+          repository: ${{ env.BUCKET }}
+          ssh-key: ${{ secrets.SCOOP_DEPLOY_KEY }}
+
+      - name: Write manifest
+        if: steps.key.outputs.present == 'true'
+        env:
+          SHA_WINDOWS: ${{ needs.release.outputs.sha_windows }}
+        run: |
+          mkdir -p bucket
+          repo="https://github.com/${GITHUB_REPOSITORY}"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg repo "$repo" \
+            --arg api "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" \
+            --arg hash "$SHA_WINDOWS" \
+            '{
+              version: $version,
+              description: "Switch monitor inputs via DDC/CI on USB events (unofficial fork build)",
+              homepage: $repo,
+              license: "MIT",
+              notes: [
+                "Unofficial build of the display-switch fork; official releases: https://github.com/haimgel/display-switch",
+                "Configuration: %APPDATA%\\display-switch\\display-switch.ini"
+              ],
+              architecture: {
+                "64bit": {
+                  url: "\($repo)/releases/download/\($version)/display_switch-v\($version)-windows-amd64.zip",
+                  hash: $hash
+                }
+              },
+              bin: "display_switch.exe",
+              checkver: { url: $api, jsonpath: "$.tag_name" },
+              autoupdate: {
+                architecture: {
+                  "64bit": { url: "\($repo)/releases/download/$version/display_switch-v$version-windows-amd64.zip" }
+                }
+              }
+            }' > bucket/display-switch.json
+          cat bucket/display-switch.json
+
+      - name: Push manifest
+        if: steps.key.outputs.present == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/display-switch.json
+          git rm -q --cached --ignore-unmatch bucket/.gitkeep
+          git commit -m "feat: display-switch ${VERSION}"
+          git push
+          {
+            echo "### Scoop bucket"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Bucket | \`${BUCKET}\` |"
+            echo "| Manifest | \`display-switch ${VERSION}\` |"
+            echo "| Commit | \`$(git rev-parse --short HEAD)\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Scoop bucket::display-switch ${VERSION} pushed to ${BUCKET}"
