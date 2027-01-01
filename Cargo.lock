@@ -447,7 +447,6 @@ dependencies = [
  "anyhow",
  "clap",
  "config",
- "ddc",
  "ddc-hi",
  "ddc-i2c",
  "ddc-macos",
