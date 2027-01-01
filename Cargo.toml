@@ -19,9 +19,8 @@ serde = { version = "1.0", features = ["derive"] }
 anyhow = "1.0"
 log = "0.4"
 simplelog = "0.12"
-# ddc, ddc-i2c, ddc-macos, ddc-winapi and nvapi must stay on the versions ddc-hi uses: a newer major
+# ddc-i2c, ddc-macos, ddc-winapi and nvapi must stay on the versions ddc-hi uses: a newer major
 # only adds an unused second copy. Move them together with a ddc-hi release that does (0.4.1 needs ddc 0.2).
-ddc = "0.2"
 ddc-hi = "0.4"
 rusb = "0.9"
 shell-words = "1.1"
