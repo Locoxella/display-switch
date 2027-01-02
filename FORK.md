@@ -23,6 +23,11 @@ they can be used today. Upstream:
   releases (no-op without `WINGET_TOKEN`).
 - `chore/remove-unused-ddc`: upstream PR candidate. Drops the unused direct
   `ddc` dependency (supersedes upstream #177).
+- `fix/ddc-hi-mccs-0.2`: upstream PR candidate. Pins `ddc-hi` to
+  [Locoxella/ddc-hi-rs](https://github.com/Locoxella/ddc-hi-rs), which only
+  moves ddc-hi master to `mccs-db` 0.2, to drop serde_yaml 0.7
+  (GHSA-39vw-qp34-rmwf). Return to crates.io once a ddc-hi release does the
+  same.
 - `ci/dependabot-rust-toolchain`: upstream PR candidate. Dependabot updates for
   `rust-toolchain.toml`.
 - `ci/macos-runner`: upstream PR candidate. macOS runner label from the
@@ -45,9 +50,8 @@ upstream:
    plus one commit porting their `display_control.rs` changes to the
    `DdcDisplay` trait.
 3. `chore/devx`, `ci/linux-packages` and `ci/winget` commits.
-4. Pending upstream Dependabot PRs (#207, #201 to #204), cherry-picked with
-   `-x`, then `chore/remove-unused-ddc`, `ci/dependabot-rust-toolchain` and
-   `ci/macos-runner`.
+4. `chore/remove-unused-ddc`, `fix/ddc-hi-mccs-0.2`,
+   `ci/dependabot-rust-toolchain` and `ci/macos-runner`.
 5. Fork-only commits (this file, the sync and release workflows, CI triggers
    for `integration`).
 
