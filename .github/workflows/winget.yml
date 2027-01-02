@@ -35,12 +35,21 @@ jobs:
         id: config
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$WINGET_TOKEN" ]; then
+          skip() {
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "### winget: skipped" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "The WINGET_TOKEN secret is not set; see the setup steps at the top of winget.yml." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=winget::Skipped $TAG: WINGET_TOKEN is not configured"
+            echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=winget::Skipped $TAG: $1"
+          }
+          # winget-pkgs stores manifests under manifests/<first letter>/<Publisher>/<Name>.
+          first="${PACKAGE_ID:0:1}"
+          path="manifests/${first,,}/${PACKAGE_ID//./\/}"
+          if [ -z "$WINGET_TOKEN" ]; then
+            skip "The WINGET_TOKEN secret is not set; see the setup steps at the top of winget.yml."
+          elif ! gh api "repos/microsoft/winget-pkgs/contents/${path}" --silent 2>/dev/null; then
+            skip "$PACKAGE_ID is not in microsoft/winget-pkgs yet (${path}); submit the first version manually."
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
