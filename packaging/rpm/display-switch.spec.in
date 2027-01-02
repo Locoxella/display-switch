@@ -1,0 +1,65 @@
+# Template rendered by packaging/rpm/build-srpm.sh; @VERSION@, @TARBALL@,
+# @DESCRIBE@ and @CHANGELOG_DATE@ are substituted there. Crates are vendored in
+# the source tarball, so the build needs no network access (COPR, mock).
+Name:           display-switch
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Switch monitor inputs via DDC/CI on USB events
+
+# display-switch is MIT; the statically linked, vendored crates are MIT,
+# Apache-2.0 OR MIT, Unlicense OR MIT, BSD-3-Clause or Zlib licensed.
+License:        MIT AND (Apache-2.0 OR MIT) AND (Unlicense OR MIT) AND BSD-3-Clause AND Zlib
+URL:            https://github.com/Locoxella/display-switch
+Source0:        @TARBALL@
+
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo >= 1.89
+BuildRequires:  rust >= 1.89
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(libudev)
+BuildRequires:  pkgconfig(libusb-1.0)
+BuildRequires:  pkgconfig(zlib)
+BuildRequires:  systemd-rpm-macros
+
+%description
+display-switch watches for USB device connect and disconnect events and
+switches monitor inputs via DDC/CI, turning a simple USB switch into a KVM.
+It also offers one-shot "list" and "set" commands for scripts and home
+automation.
+
+This is an unofficial build of the Locoxella/display-switch fork of
+haimgel/display-switch and is not endorsed by the upstream maintainer.
+
+%prep
+%autosetup -n %{name}-@VERSION@
+
+%build
+export VERGEN_GIT_DESCRIBE=@DESCRIBE@
+export RUSTFLAGS="%{?build_rustflags}"
+cargo build --release --frozen --offline
+
+%install
+install -Dpm 0755 target/release/display_switch %{buildroot}%{_bindir}/display_switch
+install -Dpm 0644 packaging/linux/display-switch.service %{buildroot}%{_userunitdir}/display-switch.service
+
+%check
+export VERGEN_GIT_DESCRIBE=@DESCRIBE@
+export RUSTFLAGS="%{?build_rustflags}"
+cargo test --release --frozen --offline
+
+%post
+%systemd_user_post display-switch.service
+
+%preun
+%systemd_user_preun display-switch.service
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/display_switch
+%{_userunitdir}/display-switch.service
+
+%changelog
+* @CHANGELOG_DATE@ Locoxella <Locoxella@users.noreply.github.com> - @VERSION@-1
+- Build @DESCRIBE@ from https://github.com/Locoxella/display-switch

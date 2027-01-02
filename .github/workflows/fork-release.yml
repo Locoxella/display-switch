@@ -434,3 +434,71 @@ jobs:
             echo "| Workflow runs | ${url} |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice title=winget::Dispatched winget.yml for ${VERSION}"
+
+  copr:
+    name: Build in Fedora COPR
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RPM_VERSION: ${{ needs.version.outputs.rpm_version }}
+      COPR_PROJECT: locoxella/display-switch
+    steps:
+      - name: Check COPR config
+        id: config
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: |
+          if [ -n "$COPR_CONFIG" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            mkdir -p ~/.config
+            printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
+            chmod 600 ~/.config/copr
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "### COPR: skipped (no \`COPR_CONFIG\`)" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=COPR::Skipped, COPR_CONFIG is not set"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        if: steps.config.outputs.present == 'true'
+
+      - name: Install tools
+        if: steps.config.outputs.present == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm
+          pipx install copr-cli
+
+      - name: Build source RPM
+        if: steps.config.outputs.present == 'true'
+        run: |
+          perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' Cargo.toml
+          cargo update --workspace
+          DESCRIBE="$VERSION" packaging/rpm/build-srpm.sh "$RPM_VERSION" srpm
+          ls -l srpm
+
+      - name: Submit COPR build
+        if: steps.config.outputs.present == 'true'
+        run: |
+          # copr-cli waits for all chroots and fails if any build fails.
+          set +e
+          copr-cli build "$COPR_PROJECT" srpm/*.src.rpm 2>&1 | tee copr.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          build=$(grep -oE 'Created builds: [0-9]+' copr.log | grep -oE '[0-9]+' | head -1)
+          url="https://copr.fedorainfracloud.org/coprs/${COPR_PROJECT}/build/${build}/"
+          result=$([ "$rc" -eq 0 ] && echo succeeded || echo failed)
+          {
+            echo "### COPR"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Project | \`${COPR_PROJECT}\` |"
+            echo "| Package | \`display-switch-${RPM_VERSION}\` |"
+            echo "| Build | ${url} |"
+            echo "| Result | ${result} |"
+            echo "| Install | \`sudo dnf copr enable ${COPR_PROJECT} && sudo dnf install display-switch\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=COPR::display-switch ${RPM_VERSION} build ${build} ${result}"
+          exit "$rc"

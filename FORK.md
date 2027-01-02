@@ -109,6 +109,14 @@ Channels:
   which submits the new version with Komac. Needs `WINGET_TOKEN` (a classic
   token with the `public_repo` scope) and the `WINGET_IDENTIFIER` variable set
   to `Locoxella.DisplaySwitch`.
+- [COPR](https://copr.fedorainfracloud.org/coprs/locoxella/display-switch/):
+  `sudo dnf copr enable locoxella/display-switch`, then
+  `sudo dnf install display-switch`. Built from source for Fedora x86_64 and
+  aarch64 from the SRPM made by `packaging/rpm/build-srpm.sh`, with vendored
+  crates. Needs `COPR_CONFIG`, the contents of `~/.config/copr` from
+  <https://copr.fedorainfracloud.org/api/>. The COPR token expires after 180
+  days; renew it there and run
+  `gh secret set COPR_CONFIG < ~/.config/copr`.
 
 The secrets are private keys of write-enabled deploy keys on the tap and bucket
 repositories. A channel whose secret is missing is skipped. Rotate them like the
