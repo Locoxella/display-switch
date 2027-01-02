@@ -1,6 +1,6 @@
-# Template rendered by packaging/rpm/build-srpm.sh; @VERSION@, @TARBALL@,
+# Template rendered by packaging/rpm/render-spec.sh; @VERSION@, @TARBALL@,
 # @DESCRIBE@ and @CHANGELOG_DATE@ are substituted there. Crates are vendored in
-# the source tarball, so the build needs no network access (COPR, mock).
+# the source tarball, so the build needs no network access (COPR, OBS, mock).
 Name:           display-switch
 Version:        @VERSION@
 Release:        1%{?dist}

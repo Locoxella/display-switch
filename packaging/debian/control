@@ -1,0 +1,20 @@
+Source: display-switch
+Section: utils
+Priority: optional
+Maintainer: Locoxella <Locoxella@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.89), rustc (>= 1.89), gcc, pkg-config, libudev-dev, libusb-1.0-0-dev, zlib1g-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/Locoxella/display-switch
+Rules-Requires-Root: no
+
+Package: display-switch
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Switch monitor inputs via DDC/CI on USB events
+ display-switch watches for USB device connect and disconnect events and
+ switches monitor inputs via DDC/CI, turning a simple USB switch into a KVM.
+ It also offers one-shot "list" and "set" commands for scripts and home
+ automation.
+ .
+ This is an unofficial build of the Locoxella/display-switch fork of
+ haimgel/display-switch and is not endorsed by the upstream maintainer.

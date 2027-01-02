@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+# Crates are vendored in the source tarball (.cargo/config.toml points cargo at
+# them), so the build needs no network access. @DESCRIBE@ is substituted by
+# packaging/obs/build-obs-sources.sh.
+
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+export VERGEN_GIT_DESCRIBE = @DESCRIBE@
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo-home
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	cargo build --release --frozen --offline
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	cargo test --release --frozen --offline
+endif
+
+override_dh_auto_install:
+	install -Dpm 0755 target/release/display_switch debian/display-switch/usr/bin/display_switch
+	install -Dpm 0644 packaging/linux/display-switch.service debian/display-switch/usr/lib/systemd/user/display-switch.service
+
+# Ship the user unit without enabling it for every user; each user opts in
+# with `systemctl --user enable --now display-switch`.
+override_dh_installsystemduser:

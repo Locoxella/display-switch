@@ -1,0 +1,19 @@
+<services>
+  <!--
+    Downloads the sources that .github/workflows/fork-release.yml attaches to
+    the latest GitHub release (built by packaging/obs/build-obs-sources.sh).
+    The workflow triggers this service with a runservice token.
+  -->
+  <service name="download_url">
+    <param name="url">https://github.com/Locoxella/display-switch/releases/latest/download/display-switch.spec</param>
+  </service>
+  <service name="download_url">
+    <param name="url">https://github.com/Locoxella/display-switch/releases/latest/download/display-switch-vendored.tar.gz</param>
+  </service>
+  <service name="download_url">
+    <param name="url">https://github.com/Locoxella/display-switch/releases/latest/download/display-switch.dsc</param>
+  </service>
+  <service name="download_url">
+    <param name="url">https://github.com/Locoxella/display-switch/releases/latest/download/debian.tar.xz</param>
+  </service>
+</services>

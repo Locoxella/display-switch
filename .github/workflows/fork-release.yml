@@ -9,6 +9,11 @@
 #   - GitHub Release: zips for Linux/macOS/Windows, .deb, .rpm, SHA256SUMS
 #   - Homebrew tap <owner>/homebrew-display-switch (secret TAP_DEPLOY_KEY)
 #   - Scoop bucket <owner>/display-switch-scoop (secret SCOOP_DEPLOY_KEY)
+#   - winget, through winget.yml (secret WINGET_TOKEN)
+#   - Fedora COPR locoxella/display-switch (secret COPR_CONFIG)
+#   - openSUSE Build Service home:Locoxella/display-switch (secret OBS_TOKEN,
+#     a runservice token; the OBS _service downloads the sources this workflow
+#     attaches to the release)
 #
 # The deploy keys are write-enabled SSH deploy keys on the tap and bucket
 # repositories; see FORK.md for rotation. Channels without a key are skipped.
@@ -502,3 +507,68 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice title=COPR::display-switch ${RPM_VERSION} build ${build} ${result}"
           exit "$rc"
+
+  obs:
+    name: Publish to openSUSE Build Service
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RPM_VERSION: ${{ needs.version.outputs.rpm_version }}
+      OBS_PROJECT: home:Locoxella
+      OBS_PACKAGE: display-switch
+    steps:
+      - name: Check OBS token
+        id: token
+        env:
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+        run: |
+          if [ -n "$OBS_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "### OBS: skipped (no \`OBS_TOKEN\`)" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=OBS::Skipped, OBS_TOKEN is not set"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        if: steps.token.outputs.present == 'true'
+
+      - name: Build OBS sources
+        if: steps.token.outputs.present == 'true'
+        run: |
+          perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' Cargo.toml
+          cargo update --workspace
+          DESCRIBE="$VERSION" packaging/obs/build-obs-sources.sh "$RPM_VERSION" obs
+
+      # The OBS _service downloads these fixed names from the latest release.
+      - name: Attach sources to the release
+        if: steps.token.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$VERSION" obs/* --clobber -R "$GITHUB_REPOSITORY"
+
+      - name: Trigger OBS source service
+        if: steps.token.outputs.present == 'true'
+        env:
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Token ${OBS_TOKEN}" \
+            "https://api.opensuse.org/trigger/runservice?project=${OBS_PROJECT}&package=${OBS_PACKAGE}" \
+            -o trigger.xml
+          url="https://build.opensuse.org/package/show/${OBS_PROJECT}/${OBS_PACKAGE}"
+          repo="https://download.opensuse.org/repositories/${OBS_PROJECT/:/:\/}/"
+          {
+            echo "### OBS"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Package | \`${OBS_PACKAGE} ${RPM_VERSION}\` |"
+            echo "| Sources | $(ls obs | tr '\n' ' ') |"
+            echo "| Trigger | $(grep -oE 'code="[^"]*"' trigger.xml) |"
+            echo "| Build results | ${url} |"
+            echo "| Repositories | ${repo} |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=OBS::Triggered ${OBS_PROJECT}/${OBS_PACKAGE} for ${RPM_VERSION}"

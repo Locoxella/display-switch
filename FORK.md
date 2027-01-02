@@ -117,6 +117,25 @@ Channels:
   <https://copr.fedorainfracloud.org/api/>. The COPR token expires after 180
   days; renew it there and run
   `gh secret set COPR_CONFIG < ~/.config/copr`.
+- [OBS](https://build.opensuse.org/package/show/home:Locoxella/display-switch):
+  openSUSE Tumbleweed, Leap 16.0, Debian 13, Debian testing and Ubuntu 26.04.
+  The [download page](https://software.opensuse.org/download.html?project=home%3ALocoxella&package=display-switch)
+  shows the repository setup for each distribution. Older Ubuntu releases ship
+  a Rust older than 1.89 and cannot build it. The release attaches
+  `display-switch.spec`, `display-switch-vendored.tar.gz`,
+  `display-switch.dsc` and `debian.tar.xz` (from
+  `packaging/obs/build-obs-sources.sh`); the OBS
+  [`_service`](packaging/obs/_service) downloads them from the latest release.
+  Needs `OBS_TOKEN`, a token that can only run that service. `osc token`
+  fails with 403 when the configured user name's case differs from the
+  account's, so call the API directly:
+
+  ```bash
+  osc api -X POST "/person/Locoxella/token?cmd=create&operation=runservice&project=home:Locoxella&package=display-switch"
+  ```
+
+  Store its `token` value with `gh secret set OBS_TOKEN`. Build targets and
+  publishing live in the project metadata (`osc meta prj -e home:Locoxella`).
 
 The secrets are private keys of write-enabled deploy keys on the tap and bucket
 repositories. A channel whose secret is missing is skipped. Rotate them like the
