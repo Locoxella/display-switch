@@ -21,7 +21,9 @@ log = "0.4"
 simplelog = "0.12"
 # ddc-i2c, ddc-macos, ddc-winapi and nvapi must stay on the versions ddc-hi uses: a newer major
 # only adds an unused second copy. Move them together with a ddc-hi release that does (0.4.1 needs ddc 0.2).
-ddc-hi = "0.4"
+# ddc-hi 0.4.1 pulls serde_yaml 0.7 (GHSA-39vw-qp34-rmwf) through mccs-db 0.1. Until a ddc-hi
+# release moves to mccs-db 0.2, use ddc-hi master with only that bump applied.
+ddc-hi = { git = "https://github.com/Locoxella/ddc-hi-rs", rev = "efa5fc03c38f0bc783eb62a406fbed3674f679b8" }
 rusb = "0.9"
 shell-words = "1.1"
 clap = { version = "4.6.10", features = ["derive"] }
