@@ -408,3 +408,29 @@ jobs:
             echo "| Commit | \`$(git rev-parse --short HEAD)\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Scoop bucket::display-switch ${VERSION} pushed to ${BUCKET}"
+
+  winget:
+    name: Dispatch winget update
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Releases created with GITHUB_TOKEN do not emit `release` events, so winget.yml
+      # is started explicitly. It skips itself when WINGET_TOKEN or the package is missing.
+      - name: Dispatch winget.yml
+        run: |
+          gh workflow run winget.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f tag="$VERSION"
+          url="https://github.com/${GITHUB_REPOSITORY}/actions/workflows/winget.yml"
+          {
+            echo "### winget"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Tag | \`${VERSION}\` |"
+            echo "| Identifier | \`${{ vars.WINGET_IDENTIFIER || 'haimgel.DisplaySwitch' }}\` |"
+            echo "| Workflow runs | ${url} |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=winget::Dispatched winget.yml for ${VERSION}"
